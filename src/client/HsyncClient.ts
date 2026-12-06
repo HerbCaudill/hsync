@@ -13,6 +13,7 @@ import {
   parseKeyBytes,
   redeemInvitation,
   revokeInvitationKey,
+  waitForCondition,
   waitForDocReady,
   type Audience,
   type CreatedInvitation,
@@ -170,6 +171,17 @@ export class HsyncClient {
         readyTimeoutMs,
       )
       const registry = new Registry(registryHandle)
+
+      // Wait until the Registry reflects at least the commit where this invitation was recorded,
+      // guaranteeing all apps and root collection URLs registered before invite creation are visible.
+      await waitForCondition(() => registry.getPendingInvitation(redeemed.inviteId) !== undefined, {
+        timeoutMs: Math.min(readyTimeoutMs, 10_000),
+        intervalMs: 100,
+        label: "registry invitation entry",
+        backends: [backend],
+      }).catch(() => {
+        // Proceed if the invitation was created via low-level API without a Registry entry.
+      })
 
       // Check one-time usage flag in the Registry (catches reuse even if inviter was offline).
       const pending = registry.getPendingInvitation(redeemed.inviteId)
