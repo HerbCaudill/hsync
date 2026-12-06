@@ -63,6 +63,7 @@ export class HsyncClient {
   readonly #readyTimeoutMs: number
   readonly #collections = new Map<string, Collection<Record<string, unknown>>>()
   readonly #unsubscribeRegistry: () => void
+  #defineQueue: Promise<void> = Promise.resolve()
   #finalizingInvitations = false
   #closed = false
 
@@ -370,6 +371,18 @@ export class HsyncClient {
     /** Collection definition and schema. */
     options: DefineCollectionOptions<S>,
   ): Promise<Collection<T>> {
+    const task = this.#defineQueue.then(() => this.#defineCollectionSequential<T, S>(options))
+    this.#defineQueue = task.then(
+      () => {},
+      () => {},
+    )
+    return task
+  }
+
+  async #defineCollectionSequential<
+    T extends Record<string, unknown> = Record<string, unknown>,
+    S extends Schema.Top = Schema.Top,
+  >(options: DefineCollectionOptions<S>): Promise<Collection<T>> {
     const jsonSchema: JsonSchemaObject = Schema.isSchema(options.schema)
       ? exportJsonSchema(options.schema)
       : options.schema
