@@ -83,7 +83,10 @@ export class Registry {
     return col.privateDocumentUrls?.[personalGroupId]
   }
 
-  /** Register or update an app and one of its collections in the Registry. */
+  /**
+   * Register or update an app and one of its collections in the Registry. A device still running an
+   * older version of the app registers nothing, so it can't undo what a newer version registered.
+   */
   registerCollection(
     /** Collection registration input. */
     input: RegisterCollectionInput,
@@ -105,6 +108,9 @@ export class Registry {
       if (!input.allowBreakingSchemaChange) {
         const issues = checkAdditiveSchemaChange(existing.schema, input.schema)
         if (issues.length > 0) {
+          const isOlderVersion =
+            checkAdditiveSchemaChange(input.schema, existing.schema).length === 0
+          if (isOlderVersion) return existing
           const detail = issues.map(i => `${i.path}: ${i.message}`).join("; ")
           throw new Error(
             `Breaking schema change rejected for ${input.appId}.${input.collectionName}: ${detail}`,

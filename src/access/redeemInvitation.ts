@@ -92,7 +92,7 @@ export async function redeemInvitation(
   let directLink: { disconnect: () => Promise<void> } | undefined
 
   try {
-    if (wsAdapter) await wsAdapter.connected()
+    if (wsAdapter) await waitForConnection(wsAdapter, timeoutMs)
     if (options.connectInviteBackend) {
       disconnectHook = await options.connectInviteBackend(inviteBackend, inviteVerifyingKey)
     }
@@ -251,5 +251,29 @@ export async function redeemInvitation(
     if (directLink) await directLink.disconnect()
     if (disconnectHook) await disconnectHook()
     await inviteBackend.close()
+  }
+}
+
+/** Wait for a connection to the sync server, which otherwise retries forever without giving up. */
+async function waitForConnection(
+  /** Adapter for the sync server. */
+  adapter: WebSocketNetworkAdapter,
+  /** How long to wait, in milliseconds. */
+  timeoutMs: number,
+): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      reject(
+        new Error(
+          `Couldn't reach the sync server at ${adapter.url}. Check your connection and try again.`,
+        ),
+      )
+    }, timeoutMs)
+  })
+  try {
+    await Promise.race([adapter.connected(), timeout])
+  } finally {
+    clearTimeout(timer)
   }
 }

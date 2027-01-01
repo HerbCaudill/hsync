@@ -177,4 +177,56 @@ describe("HsyncClient end-to-end (Registry, inline & split collections, multi-pe
       label: "split record edit sync",
     })
   }, 45_000)
+
+  it("opens a collection from an older version of the app, keeping the newer schema", async () => {
+    const { client } = await HsyncClient.bootstrap({ storage: new MemoryStorageAdapter() })
+    cleanups.push(() => client.close())
+    const definition = { appId: "watchlist", name: "items", audience: "family" as const }
+    const newer = await client.defineCollection({
+      ...definition,
+      description: "Titles, with notes",
+      schema: Schema.Struct({
+        ...WatchItem.fields,
+        notes: Schema.optionalKey(Schema.String),
+      }),
+    })
+    await newer.set("arrival", { title: "Arrival", watchedBy: {}, notes: "Bring tissues" })
+
+    const older = await client.defineCollection<WatchItem>({
+      ...definition,
+      description: "Titles",
+      schema: WatchItem,
+    })
+
+    expect(await older.get("arrival")).toMatchObject({ title: "Arrival" })
+    const registered = client.getCollectionRegistration("watchlist", "items")
+    expect(registered?.description).toBe("Titles, with notes")
+    expect(registered?.schema.properties).toHaveProperty("notes")
+  })
+
+  it("rejects a schema that neither extends the registered one nor predates it", async () => {
+    const { client } = await HsyncClient.bootstrap({ storage: new MemoryStorageAdapter() })
+    cleanups.push(() => client.close())
+    const definition = { appId: "watchlist", name: "items", audience: "family" as const }
+    await client.defineCollection({ ...definition, schema: WatchItem })
+
+    const { title, ...others } = WatchItem.fields
+    await expect(
+      client.defineCollection({ ...definition, schema: Schema.Struct({ ...others, name: title }) }),
+    ).rejects.toThrow(/Breaking schema change/)
+  })
+
+  it("gives up joining when it can't reach the sync server", async () => {
+    const syncServer = { url: "ws://127.0.0.1:1" }
+    const { client } = await HsyncClient.bootstrap({
+      storage: new MemoryStorageAdapter(),
+      syncServer,
+    })
+    cleanups.push(() => client.close())
+    const { link } = await client.createDeviceLink()
+
+    await expect(
+      HsyncClient.join({ link, storage: new MemoryStorageAdapter(), readyTimeoutMs: 300 }),
+    ).rejects.toThrow("Couldn't reach the sync server")
+  })
 })

@@ -20,7 +20,7 @@ _Agreed with Herb on December 6, 2026. The reasoning is in [decision 001](../doc
 
 - By default, one document holds one collection of records. An app may split a large record into its own document.
 - The registry is a well-known document. Each app records its schema there, as Effect Schema exported to JSON Schema with field descriptions, along with its root collections and whether it splits records into their own documents.
-- Schema changes are additive only: new fields are optional, and nothing is renamed or removed. For a real break, add a new type and copy the data over once.
+- Schema changes are additive only: new fields are optional, and nothing is renamed or removed. For a real break, add a new type and copy the data over once. A device running an older version of an app keeps working against the newer schema, and doesn't overwrite it.
 
 ## Agents
 
