@@ -43,6 +43,7 @@ export {
   type HsyncBaseOptions,
   type JoinClientOptions,
   type OpenClientOptions,
+  type CatchUpResult,
 } from "./client/index.js"
 export {
   Collection,
