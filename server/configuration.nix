@@ -7,6 +7,28 @@
 }: let
   domain = "sync.herbcaudill.com";
   keyFile = "/var/lib/subduction/signing-key";
+
+  # Upstream's static release build. Compiling Subduction needs far more memory than this server has.
+  # Keep it on the same commit as the `subduction` flake input, whose NixOS module passes its flags.
+  subductionRelease = "v0.23.0-nightly.2026-12-19";
+  subductionBinary =
+    {
+      x86_64-linux = {
+        name = "subduction-linux-x86_64-musl-0.23.0";
+        sha256 = "734feda815cec18e3a6aacce7372e3d0705d9e407e8d298aaa7c64f40c42dbc4";
+      };
+      aarch64-linux = {
+        name = "subduction-linux-aarch64-musl-0.23.0";
+        sha256 = "6c053b94e5703675f703ae53e066d4fee2689c7d79d7257c29d4cee306c0ab55";
+      };
+    }
+    .${pkgs.stdenv.hostPlatform.system};
+  subductionPackage = pkgs.runCommand "subduction-cli-${subductionRelease}" {} ''
+    install -Dm755 ${pkgs.fetchurl {
+      url = "https://github.com/inkandswitch/subduction/releases/download/${subductionRelease}/${subductionBinary.name}";
+      inherit (subductionBinary) sha256;
+    }} $out/bin/subduction_cli
+  '';
 in {
   imports = [
     (modulesPath + "/profiles/qemu-guest.nix")
@@ -29,6 +51,9 @@ in {
     };
   };
 
+  # Compressed swap gives the 1 GB server room for short memory spikes.
+  zramSwap.enable = true;
+
   time.timeZone = "UTC";
 
   # Harden SSH (key-only root login for nixos-rebuild / nixos-anywhere)
@@ -41,9 +66,8 @@ in {
     };
   };
 
-  # Replace with Herb's SSH public key before deploying via nixos-anywhere.
   users.users.root.openssh.authorizedKeys.keys = [
-    # "ssh-ed25519 AAAA... herb@macbook"
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIyT5WcJChCgt3XUCELXtQEj0DNOrv3qKnJsvjRb6dy2 herb@macbook"
   ];
 
   # Generate a persistent 32-byte hex signing key on first boot if absent.
@@ -72,6 +96,7 @@ in {
 
   # Subduction sync server with Keyhive authorization
   services.subduction = {
+    package = subductionPackage;
     user = "subduction";
     group = "subduction";
     openFirewall = false;

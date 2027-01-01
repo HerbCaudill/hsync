@@ -12,32 +12,41 @@ Hetzner Cloud VM with NixOS, Keyhive authorization (`--auth keyhive`), and Caddy
 - **End-to-end encryption**: the server only receives `Relay` access via Keyhive and cannot decrypt
   any document contents.
 
+## Current server
+
+- **Host:** `hsync-sync`, a Hetzner CPX02 in Helsinki (1 vCPU, 1 GB RAM, 20 GB disk), in the "Default" project.
+- **DNS:** an `A` record for `sync.herbcaudill.com` at Porkbun. There is no `AAAA` record, because this configuration doesn't set a static IPv6 address.
+- **Backups:** none. Each synced device keeps its own copy of the data.
+
 ## Initial provisioning (Hetzner Cloud + `nixos-anywhere`)
 
-1. Create a small Hetzner Cloud VM (e.g. `cx22` x86_64 or `cax11` arm64) with your SSH key.
-2. Add your SSH public key to `users.users.root.openssh.authorizedKeys.keys` in `configuration.nix`.
-3. Point DNS `A` (and `AAAA`) for `sync.herbcaudill.com` to the VM's IP (via Porkbun).
-4. Install NixOS onto the VM from this directory:
+The NixOS installer needs more memory than the 1 GB server has, so give it more while installing.
+
+1. Create a CPX02 (x86_64) running Ubuntu, with the SSH key listed in `configuration.nix`.
+2. Point the DNS `A` record for `sync.herbcaudill.com` to its IP address.
+3. Power it off and rescale it to CPX22 with **CPU and RAM only** checked. Expanding the disk would make it impossible to scale back down.
+4. Install NixOS from this directory. This erases the server's disk. `--build-on remote` is needed on a Mac, which can't build Linux packages.
 
 ```bash
-# For x86_64 (cx22):
-nix run github:nix-community/nixos-anywhere -- --flake .#sync root@<VM_IP>
-
-# For arm64 (cax11):
-nix run github:nix-community/nixos-anywhere -- --flake .#sync-arm64 root@<VM_IP>
+nix run github:nix-community/nixos-anywhere -- --flake .#sync --build-on remote root@<VM_IP>
 ```
 
-5. Retrieve the server's verifying key (Peer ID) to pass as `--server-key` when running `hsync init`:
+5. Power it off and rescale it back to CPX02.
+6. Get the server's verifying key (its Peer ID), which clients use as `--server-key` or `VITE_HSYNC_SERVER_KEY`:
 
 ```bash
-ssh root@sync.herbcaudill.com 'journalctl -u subduction -n 50 --no-pager'
+ssh root@sync.herbcaudill.com 'journalctl -u subduction --no-pager | grep "Peer ID"'
 ```
+
+For an Arm server (CAX), use `.#sync-arm64` instead.
 
 ## Updating
 
+Subduction is installed from upstream's static release build, because compiling it needs far more memory than the server has. To update it, set `subductionRelease` and the checksums in `configuration.nix`, and pin the `subduction` flake input to the same commit. Then test a client against the new version before deploying.
+
 ```bash
 nix flake update
-nixos-rebuild switch --flake .#sync --target-host root@sync.herbcaudill.com
+nixos-rebuild switch --flake .#sync --target-host root@sync.herbcaudill.com --build-host root@sync.herbcaudill.com
 ```
 
 ## Inspecting status
