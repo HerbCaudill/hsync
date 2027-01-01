@@ -1,10 +1,12 @@
-import { Repo, type AutomergeUrl } from "@automerge/automerge-repo"
+import { hasHeads, type Doc } from "@automerge/automerge"
+import { Repo, decodeHeads, type AutomergeUrl, type PeerId } from "@automerge/automerge-repo"
 import { Identifier, Power } from "@keyhive/keyhive/slim"
 import { Schema } from "effect"
 import {
   base64UrlToBytes,
   bootstrapIdentity,
   bytesToBase64Url,
+  bytesToHex,
   createDeviceLink,
   createPersonInvitation,
   documentIdFromUrl,
@@ -15,6 +17,7 @@ import {
   revokeInvitationKey,
   waitForCondition,
   waitForDocReady,
+  type KeyhiveDocHandle,
   type Audience,
   type CreatedInvitation,
   type CreatedPersonInvitation,
@@ -41,6 +44,7 @@ import { WebSocketNetworkAdapter } from "../transport/WebSocketTransport.js"
 import { KeyhiveBackend, type SubductionNetworkAdapterInterface } from "../upstream/index.js"
 import type {
   BootstrapClientOptions,
+  CatchUpResult,
   DefineCollectionOptions,
   HsyncBaseOptions,
   JoinClientOptions,
@@ -61,6 +65,9 @@ export class HsyncClient {
   readonly syncServerAdapter?: WebSocketNetworkAdapter
 
   readonly #readyTimeoutMs: number
+  readonly #unsubscribeConnection?: () => void
+  /** When the current connection to the sync server was made. */
+  #connectedAt?: number
   readonly #collections = new Map<string, Collection<Record<string, unknown>>>()
   readonly #unsubscribeRegistry: () => void
   #defineQueue: Promise<void> = Promise.resolve()
@@ -81,6 +88,10 @@ export class HsyncClient {
     this.registry = params.registry
     this.syncServerAdapter = params.syncServerAdapter
     this.#readyTimeoutMs = params.readyTimeoutMs
+
+    this.#unsubscribeConnection = this.syncServerAdapter?.subscribe(status => {
+      this.#connectedAt = status === "connected" ? (this.#connectedAt ?? Date.now()) : undefined
+    })
 
     // Automatically revoke redeemed one-time invitation keys whenever the Registry updates.
     this.#unsubscribeRegistry = this.registry.subscribe(() => {
@@ -547,11 +558,46 @@ export class HsyncClient {
     await this.finalizePendingInvitations()
   }
 
+  /**
+   * Wait until this device has everything the sync server has for the Registry and every open
+   * collection. A device that has just started answers from its saved copy until then.
+   */
+  async catchUp(
+    /** How long to wait before giving up. */
+    { timeoutMs = 10_000 }: { timeoutMs?: number } = {},
+  ): Promise<CatchUpResult> {
+    const { syncServer } = this.identity
+    if (!syncServer) return "local-only"
+    if (!syncServer.verifyingKey) return "unconfirmed"
+    const serverId = bytesToHex(parseKeyBytes(syncServer.verifyingKey)) as PeerId
+
+    /** Whether a document includes the latest version the server reported on this connection. */
+    const isCurrent = (handle: KeyhiveDocHandle<unknown>) => {
+      const report = handle.getSyncInfo(serverId)
+      if (!report || this.#connectedAt === undefined) return false
+      if (report.lastSyncTimestamp < this.#connectedAt) return false
+      return hasHeads(handle.doc() as Doc<unknown>, decodeHeads(report.lastHeads))
+    }
+
+    const isCaughtUp = () =>
+      [this.registry.handle as KeyhiveDocHandle<unknown>]
+        .concat([...this.#collections.values()].flatMap(collection => collection.handles))
+        .every(isCurrent)
+
+    try {
+      await waitForCondition(isCaughtUp, { timeoutMs, intervalMs: 20, label: "sync server" })
+      return "up-to-date"
+    } catch {
+      return "unconfirmed"
+    }
+  }
+
   /** Flush pending state and close the Repo, KeyhiveBackend, and network adapters. */
   async close(): Promise<void> {
     if (this.#closed) return
     this.#closed = true
     this.#unsubscribeRegistry()
+    this.#unsubscribeConnection?.()
     this.#collections.clear()
     await this.backend.flush().catch(() => {})
     await this.repo.shutdown()

@@ -29,6 +29,11 @@ export class Registry {
     this.#handle = handle
   }
 
+  /** The Registry document's handle. */
+  get handle(): KeyhiveDocHandle<RegistryDoc> {
+    return this.#handle
+  }
+
   /** AutomergeUrl of the Registry document. */
   get url(): string {
     return this.#handle.url

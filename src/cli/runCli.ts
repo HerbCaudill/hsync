@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs"
 import type { Audience, SyncServerConfig } from "../access/types.js"
 import { HsyncClient } from "../client/HsyncClient.js"
+import type { CatchUpResult } from "../client/types.js"
 import type { CollectionEntry } from "../collection/types.js"
 import { SqliteStorageAdapter } from "../node/SqliteStorageAdapter.js"
 import {
@@ -35,7 +36,7 @@ Usage:
   hsync invite device [--base-url <url>] [--json]
   hsync invite person [--name <name>] [--base-url <url>] [--json]
   hsync status [--json]
-  hsync sync [--json]
+  hsync sync [<app> <collection>] [--json]
   hsync peer start [--foreground] [--data-dir <dir>]
   hsync peer stop [--data-dir <dir>]
   hsync peer status [--json]
@@ -57,6 +58,13 @@ Global options:
   --json             Print machine-readable JSON output
   -h, --help         Show this help
 `
+
+/** What `hsync sync` says about each outcome. */
+const SYNC_MESSAGES: Record<CatchUpResult, string> = {
+  "up-to-date": "Up to date with the sync server.",
+  unconfirmed: "Couldn't confirm this copy is up to date. It may be offline.",
+  "local-only": "No sync server is configured.",
+}
 
 /** Execute an `hsync` CLI invocation and return a POSIX exit code. */
 export async function runCli(
@@ -132,6 +140,10 @@ export async function runCli(
           const deviceId = client.deviceId
           saveIdentityConfig(paths, identity)
           await client.close()
+          storage.close()
+          // Other devices can't encrypt anything for this one until they've heard about it, which
+          // takes a few seconds, so leave the peer running to finish introducing it.
+          await new PeerClient({ dataDir }).ensureRunning()
           if (asJson) {
             io.stdout(
               `${JSON.stringify({ dataDir: paths.dataDir, deviceId, identity }, null, 2)}\n`,
@@ -205,9 +217,14 @@ export async function runCli(
 
       case "sync": {
         const peerClient = new PeerClient({ dataDir })
-        const result = await peerClient.call("sync")
+        const [appId, collection] = rest
+        if (appId && !collection) throw new Error("Usage: hsync sync [<app> <collection>]")
+        const result = await peerClient.call<{ freshness: CatchUpResult }>(
+          "sync",
+          appId ? { appId, collection } : {},
+        )
         if (asJson) io.stdout(`${JSON.stringify(result, null, 2)}\n`)
-        else io.stdout("Sync triggered.\n")
+        else io.stdout(`${SYNC_MESSAGES[result.freshness]}\n`)
         return 0
       }
 

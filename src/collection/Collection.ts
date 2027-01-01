@@ -6,6 +6,7 @@ import {
   type KeyhiveDocHandle,
   type KeyhiveRepo,
 } from "../access/groupHelpers.js"
+import { assignChanges, replaceContents } from "./assignChanges.js"
 import { assertValidRecord } from "../schema/validateRecord.js"
 import type {
   CollectionEntry,
@@ -60,6 +61,11 @@ export class Collection<T extends Record<string, unknown> = Record<string, unkno
   /** AutomergeUrl of the collection's root document. */
   get url(): string {
     return this.#rootHandle.url
+  }
+
+  /** Handles of every document this collection has loaded. */
+  get handles(): KeyhiveDocHandle<unknown>[] {
+    return [this.#rootHandle, ...this.#splitHandles.values()] as KeyhiveDocHandle<unknown>[]
   }
 
   /** List records matching optional filter and pagination options, sorted by record ID. */
@@ -126,7 +132,9 @@ export class Collection<T extends Record<string, unknown> = Record<string, unkno
     if (this.metadata.storage === "inline") {
       ;(this.#rootHandle as KeyhiveDocHandle<InlineCollectionDoc<T>>).change(doc => {
         if (!doc.records) doc.records = {}
-        doc.records[id] = structuredClone(clean)
+        const current = doc.records[id] as Record<string, unknown> | undefined
+        if (current) replaceContents(current, clean)
+        else doc.records[id] = structuredClone(clean)
       })
       return { id, data: structuredClone(clean) }
     }
@@ -136,7 +144,7 @@ export class Collection<T extends Record<string, unknown> = Record<string, unkno
     if (existingPointer) {
       const handle = await this.#loadSplitHandle(existingPointer.url)
       handle.change(doc => {
-        doc.data = structuredClone(clean)
+        replaceContents(doc.data as Record<string, unknown>, clean)
       })
       return { id, data: structuredClone(clean) }
     }
@@ -196,9 +204,7 @@ export class Collection<T extends Record<string, unknown> = Record<string, unkno
       ;(this.#rootHandle as KeyhiveDocHandle<InlineCollectionDoc<T>>).change(doc => {
         const target = doc.records?.[id] as Record<string, unknown> | undefined
         if (!target) return
-        for (const [key, value] of Object.entries(cleanPatch)) {
-          target[key] = structuredClone(value)
-        }
+        assignChanges(target, cleanPatch)
       })
       return { id, data: structuredClone(merged) }
     }
@@ -210,10 +216,7 @@ export class Collection<T extends Record<string, unknown> = Record<string, unkno
     }
     const handle = await this.#loadSplitHandle(pointer.url)
     handle.change(doc => {
-      const target = doc.data as Record<string, unknown>
-      for (const [key, value] of Object.entries(cleanPatch)) {
-        target[key] = structuredClone(value)
-      }
+      assignChanges(doc.data as Record<string, unknown>, cleanPatch)
     })
     return { id, data: structuredClone(merged) }
   }

@@ -50,6 +50,7 @@ export class PeerClient {
     const launch = this.#spawnCommand ?? defaultSpawnCommand(this.paths.dataDir)
     const child = spawn(launch.command, launch.args, {
       detached: true,
+      windowsHide: true,
       stdio: "ignore",
       env: { ...process.env, HSYNC_DIR: this.paths.dataDir },
     })

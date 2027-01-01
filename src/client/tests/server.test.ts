@@ -7,6 +7,8 @@ import { createMemorySigner } from "@automerge/subduction"
 import { Schema } from "effect"
 import { afterEach, describe, expect, it } from "vitest"
 import { bytesToHex, waitForCondition } from "../../access/index.js"
+import { runCli } from "../../cli/runCli.js"
+import { PeerClient } from "../../peer/index.js"
 import { MemoryStorageAdapter } from "../../storage/MemoryStorageAdapter.js"
 import { HsyncClient } from "../index.js"
 
@@ -39,6 +41,26 @@ function accepting(port: number): Promise<boolean> {
   })
 }
 
+/** Wait until an inviting device knows the device it invited, and has retired the invitation. */
+function waitUntilIntroduced(client: HsyncClient, inviteId: string) {
+  return waitForCondition(() => client.registry.getPendingInvitation(inviteId) === undefined, {
+    timeoutMs: 15_000,
+    label: "new device to be introduced",
+  })
+}
+
+/** Run an `hsync` command and return what it printed. */
+async function run(args: string[]) {
+  const output: string[] = []
+  const errors: string[] = []
+  const code = await runCli(args, {
+    stdout: text => output.push(text),
+    stderr: text => errors.push(text),
+  })
+  if (code !== 0) throw new Error(errors.join(""))
+  return output.join("")
+}
+
 describe.skipIf(!binary)("HsyncClient through a live Subduction sync server", () => {
   const cleanups: (() => Promise<void> | void)[] = []
 
@@ -46,7 +68,8 @@ describe.skipIf(!binary)("HsyncClient through a live Subduction sync server", ()
     for (const fn of cleanups.splice(0).reverse()) await fn()
   })
 
-  it("enrolls a second device and syncs encrypted records exclusively via Subduction server", async () => {
+  /** Start a sync server that stops when the test ends. */
+  async function startServer() {
     const port = await freePort()
     const dataDir = mkdtempSync(join(tmpdir(), "hsync-subduction-test-"))
     const seed = new Uint8Array(32).fill(42)
@@ -78,10 +101,14 @@ describe.skipIf(!binary)("HsyncClient through a live Subduction sync server", ()
     })
 
     const serverVerifyingKey = bytesToHex(createMemorySigner(seed).verifyingKey())
-    const syncServer = {
+    return {
       url: `ws://127.0.0.1:${port}`,
       verifyingKey: serverVerifyingKey,
     }
+  }
+
+  it("enrolls a second device and syncs encrypted records exclusively via Subduction server", async () => {
+    const syncServer = await startServer()
 
     const { client: dev1 } = await HsyncClient.bootstrap({
       storage: new MemoryStorageAdapter(),
@@ -130,4 +157,85 @@ describe.skipIf(!binary)("HsyncClient through a live Subduction sync server", ()
       label: "dev1 receives dune",
     })
   }, 45_000)
+
+  it("catches up on what a device missed while it was closed", async () => {
+    const syncServer = await startServer()
+    const { client: dev1 } = await HsyncClient.bootstrap({
+      storage: new MemoryStorageAdapter(),
+      syncServer,
+    })
+    cleanups.push(() => dev1.close())
+    await dev1.syncServerAdapter!.connected()
+    const col1 = await dev1.defineCollection({
+      appId: "watchlist",
+      name: "items",
+      audience: "family",
+      schema: SmokeItem,
+    })
+    await col1.set("arrival", { title: "Arrival" })
+    await dev1.sync()
+
+    const storage = new MemoryStorageAdapter()
+    const { link, inviteId } = await dev1.createDeviceLink()
+    const { client: joined, identity } = await HsyncClient.join({ link, storage })
+    await joined.openCollection("watchlist", "items")
+    expect(await joined.catchUp()).toBe("up-to-date")
+    await waitUntilIntroduced(dev1, inviteId)
+    await joined.close()
+
+    await col1.set("dune", { title: "Dune" })
+    await dev1.sync()
+    expect(await dev1.catchUp()).toBe("up-to-date")
+
+    const dev2 = await HsyncClient.open({ identity, storage })
+    cleanups.push(() => dev2.close())
+    const col2 = await dev2.openCollection("watchlist", "items")
+    expect(await dev2.catchUp()).toBe("up-to-date")
+    expect(await col2.get("dune")).toEqual({ title: "Dune" })
+  }, 45_000)
+
+  it("keeps a device enrolled from the command line up to date", async () => {
+    const syncServer = await startServer()
+    const { client: dev1 } = await HsyncClient.bootstrap({
+      storage: new MemoryStorageAdapter(),
+      syncServer,
+    })
+    cleanups.push(() => dev1.close())
+    await dev1.syncServerAdapter!.connected()
+    const col1 = await dev1.defineCollection({
+      appId: "watchlist",
+      name: "items",
+      audience: "family",
+      schema: SmokeItem,
+    })
+    await dev1.sync()
+
+    const dataDir = mkdtempSync(join(tmpdir(), "hsync-cli-join-"))
+    cleanups.push(async () => {
+      await new PeerClient({ dataDir }).stop()
+      rmSync(dataDir, { recursive: true, force: true })
+    })
+    const { link, inviteId } = await dev1.createDeviceLink()
+    await run(["join", link, "--data-dir", dataDir])
+    await waitUntilIntroduced(dev1, inviteId)
+    await run(["peer", "stop", "--data-dir", dataDir])
+
+    await col1.set("dune", { title: "Dune" })
+    await dev1.sync()
+
+    const synced = await run(["sync", "watchlist", "items", "--data-dir", dataDir, "--json"])
+    expect(JSON.parse(synced)).toEqual({ freshness: "up-to-date" })
+    const entry = await run(["get", "watchlist", "items", "dune", "--data-dir", dataDir])
+    expect(JSON.parse(entry)).toEqual({ title: "Dune" })
+  }, 45_000)
+
+  it("says when it can't reach the sync server", async () => {
+    const serverKey = bytesToHex(createMemorySigner(new Uint8Array(32).fill(42)).verifyingKey())
+    const { client } = await HsyncClient.bootstrap({
+      storage: new MemoryStorageAdapter(),
+      syncServer: { url: `ws://127.0.0.1:${await freePort()}`, verifyingKey: serverKey },
+    })
+    cleanups.push(() => client.close())
+    expect(await client.catchUp({ timeoutMs: 300 })).toBe("unconfirmed")
+  })
 })

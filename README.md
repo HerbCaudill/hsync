@@ -65,9 +65,14 @@ hsync join "<invitation-link>"
 # Inspect apps, schemas, and query or write records
 hsync apps
 hsync schema watchlist items
+hsync sync watchlist items   # waits until this copy has everything the server has
 hsync list watchlist items --where watchedBy.lynne=false --json
 hsync patch watchlist items arrival '{"watchedBy":{"herb":true,"lynne":true}}'
 ```
+
+`patch` replaces top-level fields, so a nested value has to be complete: patching `watchedBy` with only Herb's state removes Lynne's.
+
+A peer that has just started answers from its saved copy. Run `hsync sync` first when it matters that the data is current.
 
 ## Sync server
 

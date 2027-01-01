@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto"
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http"
 import type { Audience } from "../access/types.js"
 import { HsyncClient } from "../client/HsyncClient.js"
+import type { CatchUpResult } from "../client/types.js"
 import type { QueryOptions } from "../collection/types.js"
 import { SqliteStorageAdapter } from "../node/SqliteStorageAdapter.js"
 import type { CollectionStorageMode } from "../registry/types.js"
@@ -181,6 +182,19 @@ export class PeerServer {
     sendJson(res, 404, { ok: false, error: "Not found" })
   }
 
+  /** Sync, and wait to catch up with the sync server, including on one collection if it's named. */
+  async #sync(params: Record<string, unknown>): Promise<CatchUpResult> {
+    await this.client.sync()
+    const timeoutMs = typeof params.timeoutMs === "number" ? params.timeoutMs : undefined
+    const freshness = await this.client.catchUp({ timeoutMs })
+    if (freshness === "unconfirmed" || params.appId === undefined) return freshness
+    await this.client.openCollection(
+      expectStr(params.appId, "appId"),
+      expectStr(params.collection, "collection"),
+    )
+    return this.client.catchUp({ timeoutMs })
+  }
+
   async #dispatch(method: string, params: Record<string, unknown>): Promise<unknown> {
     switch (method) {
       case "status":
@@ -196,8 +210,7 @@ export class PeerServer {
         }
 
       case "sync":
-        await this.client.sync()
-        return { synced: true }
+        return { freshness: await this.#sync(params) }
 
       case "apps.list":
         return this.client.listApps()

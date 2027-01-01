@@ -81,3 +81,9 @@ export interface DefineCollectionOptions<S extends Schema.Top = Schema.Top> {
   /** If true, allow breaking schema changes instead of enforcing additive-only evolution. */
   allowBreakingSchemaChange?: boolean
 }
+
+/**
+ * Whether a device has everything the sync server has: `unconfirmed` if it couldn't find out in
+ * time, such as when it's offline, and `local-only` if it has no sync server.
+ */
+export type CatchUpResult = "up-to-date" | "unconfirmed" | "local-only"
