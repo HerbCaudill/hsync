@@ -10,6 +10,7 @@ import {
   documentIdFromUrl,
   grantGroupAccessToDoc,
   initWasm,
+  parseKeyBytes,
   redeemInvitation,
   revokeInvitationKey,
   waitForCondition,
@@ -162,6 +163,44 @@ describe("Keyhive access model (device links and person invitations)", () => {
       }),
     ).rejects.toThrow()
   }, 45_000)
+
+  it("keeps invitation links short enough to scan as a QR code", async () => {
+    const herbMac = await spawnDevice()
+    const serverKey = "9a".repeat(32)
+    const identity = await bootstrapIdentity({
+      repo: herbMac.repo,
+      backend: herbMac.backend,
+      initialRegistryDoc: { version: 1, apps: {} },
+      personName: "Herb",
+      syncServer: { url: "wss://sync.herbcaudill.com", verifyingKey: serverKey },
+    })
+    const options = {
+      backend: herbMac.backend,
+      identity,
+      baseUrl: "https://watchlist.herbcaudill.com/movies/watchlist",
+    }
+
+    const device = await createDeviceLink(options)
+    const person = await createPersonInvitation({ ...options, personName: "Lynne" })
+
+    // 450 characters is a version 15 QR code, which a phone reads easily off a screen.
+    expect(device.link.length).toBeLessThan(450)
+    expect(person.link.length).toBeLessThan(450)
+
+    const decodedDevice = decodeInvitationLink(device.link)
+    expect(decodedDevice).toMatchObject({
+      kind: "device",
+      registryUrl: identity.registryUrl,
+      personName: "Herb",
+      syncServer: { url: "wss://sync.herbcaudill.com" },
+    })
+    expect(parseKeyBytes(decodedDevice.syncServer!.verifyingKey!)).toEqual(parseKeyBytes(serverKey))
+    expect(decodeInvitationLink(person.link)).toMatchObject({
+      kind: "person",
+      registryUrl: identity.registryUrl,
+      personName: "Lynne",
+    })
+  })
 
   it("invites a second person with an isolated personal group and shared family group", async () => {
     const herbMac = await spawnDevice()

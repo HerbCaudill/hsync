@@ -13,7 +13,6 @@ import { connectBackendsDirect, verifyingKeyFromSigningKey } from "../transport/
 import { WebSocketNetworkAdapter } from "../transport/WebSocketTransport.js"
 import { KeyhiveBackend, type SubductionNetworkAdapterInterface } from "../upstream/index.js"
 
-const ARCHIVE_KEY = "keyhive/archive"
 const PREKEY_SECRETS_KEY = "keyhive/prekey-secrets"
 const SIGNING_KEY = "keyhive/signing-key"
 
@@ -59,12 +58,12 @@ export async function redeemInvitation(
   const syncServer = options.syncServer ?? payload.syncServer
   const timeoutMs = options.timeoutMs ?? 20_000
 
-  // Pre-seed ephemeral storage with the one-time key, archive, and prekey secrets.
+  // Pre-seed ephemeral storage with the one-time key and its prekey secret. Keyhive rebuilds the
+  // rest of the identity from the key, and accepts the prekey as a one-entry export.
   const inviteStorage = new MemoryStorageAdapter()
   await inviteStorage.saveBatch([
     [SIGNING_KEY, payload.key],
-    [ARCHIVE_KEY, payload.archive],
-    [PREKEY_SECRETS_KEY, payload.prekeys],
+    [PREKEY_SECRETS_KEY, new Uint8Array([1, ...payload.prekey])],
   ])
 
   const relays: Uint8Array[] = []

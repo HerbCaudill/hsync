@@ -50,11 +50,10 @@ export async function createPersonInvitation(
   options.backend.syncKeyhive()
 
   const payload: PersonInvitationPayload = {
-    v: 1,
+    v: 2,
     kind: "person",
     key: ephemeral.signingKey,
-    archive: ephemeral.archive,
-    prekeys: ephemeral.prekeys,
+    prekey: ephemeral.prekey,
     familyGroupId: familyGroupBytes,
     registryUrl: options.identity.registryUrl,
     ...(options.identity.syncServer ? { syncServer: options.identity.syncServer } : {}),

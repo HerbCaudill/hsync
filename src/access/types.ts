@@ -30,15 +30,13 @@ export interface IdentityConfig {
 /** Decoded payload carried in the fragment of a one-time device link. */
 export interface DeviceLinkPayload {
   /** Format version. */
-  v: 1
+  v: 2
   /** Invitation kind. */
   kind: "device"
   /** 32-byte one-time Ed25519 secret signing key. */
   key: Uint8Array
-  /** Serialized initial empty Keyhive archive matching `prekeys`. */
-  archive: Uint8Array
-  /** Serialized prekey secrets matching the one-time contact card. */
-  prekeys: Uint8Array
+  /** 64-byte prekey pair (public, then secret) matching the one-time contact card. */
+  prekey: Uint8Array
   /** 32-byte personal group ID to join. */
   personalGroupId: Uint8Array
   /** 32-byte family group ID. */
@@ -54,15 +52,13 @@ export interface DeviceLinkPayload {
 /** Decoded payload carried in the fragment of a one-time person invitation. */
 export interface PersonInvitationPayload {
   /** Format version. */
-  v: 1
+  v: 2
   /** Invitation kind. */
   kind: "person"
   /** 32-byte one-time Ed25519 secret signing key. */
   key: Uint8Array
-  /** Serialized initial empty Keyhive archive matching `prekeys`. */
-  archive: Uint8Array
-  /** Serialized prekey secrets matching the one-time contact card. */
-  prekeys: Uint8Array
+  /** 64-byte prekey pair (public, then secret) matching the one-time contact card. */
+  prekey: Uint8Array
   /** 32-byte family group ID to add the new person's personal group to. */
   familyGroupId: Uint8Array
   /** AutomergeUrl of the Registry document. */

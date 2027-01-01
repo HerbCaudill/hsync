@@ -1,5 +1,11 @@
 import { decode as decodeCbor, encode as encodeCbor } from "cbor-x"
-import { base64UrlToBytes, bytesToBase64Url } from "./encoding.js"
+import {
+  parseAutomergeUrl,
+  stringifyAutomergeUrl,
+  type AutomergeUrl,
+  type BinaryDocumentId,
+} from "@automerge/automerge-repo"
+import { base64UrlToBytes, bytesToBase64Url, parseKeyBytes } from "./encoding.js"
 import type { InvitationPayload, SyncServerConfig } from "./types.js"
 
 const FRAGMENT_PREFIX = "hsync="
@@ -12,7 +18,7 @@ export function encodeInvitationLink(
   /** Optional app URL (e.g. `https://watchlist.herbcaudill.com/join`). Defaults to `hsync://join`. */
   baseUrl = DEFAULT_BASE_URL,
 ): string {
-  const encodedBytes = new Uint8Array(encodeCbor(payload))
+  const encodedBytes = new Uint8Array(encodeCbor(toWire(payload)))
   const token = bytesToBase64Url(encodedBytes)
   const cleanBase = baseUrl.split("#")[0] ?? DEFAULT_BASE_URL
   return `${cleanBase}#${FRAGMENT_PREFIX}${token}`
@@ -30,7 +36,7 @@ export function decodeInvitationLink(
   } catch (cause) {
     throw new Error("Invalid invitation link: failed to decode payload", { cause })
   }
-  return validatePayload(raw)
+  return fromWire(raw)
 }
 
 function extractToken(input: string): string {
@@ -45,61 +51,67 @@ function extractToken(input: string): string {
   return fragment
 }
 
-function validatePayload(raw: unknown): InvitationPayload {
-  if (!raw || typeof raw !== "object") throw new Error("Invalid invitation payload: not an object")
-  const obj = raw as Record<string, unknown>
-  if (obj.v !== 1) throw new Error(`Unsupported invitation payload version: ${String(obj.v)}`)
-  if (obj.kind !== "device" && obj.kind !== "person") {
-    throw new Error(`Invalid invitation kind: ${String(obj.kind)}`)
-  }
-  const key = expectBytes(obj.key, "key", 32)
-  const archive = expectBytes(obj.archive, "archive")
-  const prekeys = expectBytes(obj.prekeys, "prekeys")
-  const familyGroupId = expectBytes(obj.familyGroupId, "familyGroupId", 32)
-  const registryUrl = expectString(obj.registryUrl, "registryUrl")
-  const syncServer = parseSyncServer(obj.syncServer)
-  const personName = typeof obj.personName === "string" ? obj.personName : undefined
+/** Lay a payload out as positional fields with binary IDs, which keeps the link short. */
+function toWire(
+  /** Invitation payload to lay out. */
+  payload: InvitationPayload,
+): WireInvitation {
+  const { syncServer } = payload
+  return [
+    payload.v,
+    payload.key,
+    payload.prekey,
+    payload.familyGroupId,
+    payload.kind === "device" ? payload.personalGroupId : null,
+    parseAutomergeUrl(payload.registryUrl as AutomergeUrl).binaryDocumentId,
+    payload.personName ?? null,
+    syncServer?.url ?? null,
+    syncServer?.verifyingKey ? parseKeyBytes(syncServer.verifyingKey) : null,
+    syncServer?.serviceName ?? null,
+  ]
+}
 
-  if (obj.kind === "device") {
-    const personalGroupId = expectBytes(obj.personalGroupId, "personalGroupId", 32)
-    return {
-      v: 1,
-      kind: "device",
-      key,
-      archive,
-      prekeys,
-      personalGroupId,
-      familyGroupId,
-      registryUrl,
-      ...(syncServer ? { syncServer } : {}),
-      ...(personName ? { personName } : {}),
-    }
+/** Check decoded positional fields and turn them back into a payload. */
+function fromWire(
+  /** Decoded CBOR value. */
+  raw: unknown,
+): InvitationPayload {
+  // Version 1 links were objects rather than arrays.
+  if (!Array.isArray(raw) || raw[0] !== 2) {
+    throw new Error("This invitation link is from an older version. Create a new one.")
   }
-
-  return {
-    v: 1,
-    kind: "person",
-    key,
-    archive,
-    prekeys,
-    familyGroupId,
-    registryUrl,
+  const [, key, prekey, familyGroupId, personalGroupId, registryId, personName, ...server] = raw
+  const syncServer = parseSyncServer(server)
+  const shared = {
+    v: 2 as const,
+    key: expectBytes(key, "key", 32),
+    prekey: expectBytes(prekey, "prekey", 64),
+    familyGroupId: expectBytes(familyGroupId, "familyGroupId", 32),
+    registryUrl: stringifyAutomergeUrl(expectBytes(registryId, "registryId") as BinaryDocumentId),
     ...(syncServer ? { syncServer } : {}),
-    ...(personName ? { personName } : {}),
+    ...(typeof personName === "string" ? { personName } : {}),
+  }
+  if (personalGroupId === null) return { ...shared, kind: "person" }
+  return {
+    ...shared,
+    kind: "device",
+    personalGroupId: expectBytes(personalGroupId, "personalGroupId", 32),
   }
 }
 
-function parseSyncServer(raw: unknown): SyncServerConfig | undefined {
-  if (raw === undefined || raw === null) return undefined
-  if (typeof raw !== "object") throw new Error("Invalid syncServer in invitation payload")
-  const obj = raw as Record<string, unknown>
-  const url = expectString(obj.url, "syncServer.url")
-  const verifyingKey = typeof obj.verifyingKey === "string" ? obj.verifyingKey : undefined
-  const serviceName = typeof obj.serviceName === "string" ? obj.serviceName : undefined
+/** Read the sync server's URL, verifying key and service name. */
+function parseSyncServer(
+  /** The last three positional fields. */
+  [url, verifyingKey, serviceName]: unknown[],
+): SyncServerConfig | undefined {
+  if (url === null || url === undefined) return undefined
+  if (typeof url !== "string") throw new Error("Invalid syncServer in invitation payload")
   return {
     url,
-    ...(verifyingKey ? { verifyingKey } : {}),
-    ...(serviceName ? { serviceName } : {}),
+    ...(verifyingKey
+      ? { verifyingKey: bytesToBase64Url(expectBytes(verifyingKey, "verifyingKey", 32)) }
+      : {}),
+    ...(typeof serviceName === "string" ? { serviceName } : {}),
   }
 }
 
@@ -115,9 +127,17 @@ function expectBytes(value: unknown, field: string, exactLength?: number): Uint8
   return new Uint8Array(value)
 }
 
-function expectString(value: unknown, field: string): string {
-  if (typeof value !== "string" || value.length === 0) {
-    throw new Error(`Invalid invitation field "${field}": expected non-empty string`)
-  }
-  return value
-}
+/** Positional layout of an encoded invitation. */
+type WireInvitation = [
+  version: number,
+  key: Uint8Array,
+  prekey: Uint8Array,
+  familyGroupId: Uint8Array,
+  /** Set for a device link, null for a person invitation. */
+  personalGroupId: Uint8Array | null,
+  registryId: Uint8Array,
+  personName: string | null,
+  serverUrl: string | null,
+  serverKey: Uint8Array | null,
+  serverServiceName: string | null,
+]
